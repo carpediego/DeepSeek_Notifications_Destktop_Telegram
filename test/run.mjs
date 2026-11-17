@@ -50,7 +50,7 @@ const fail = (message) => {
   failed = true
 }
 
-for (const event of ['agent/status', 'agent/error', 'approval/request', 'session/event']) {
+for (const event of ['agent/status', 'agent/error', 'approval/request', 'user-questions/request', 'session/event']) {
   if (!handlers.has(event)) fail(`${event} listener missing`)
 }
 
@@ -75,27 +75,60 @@ fire('agent/status', { agent: untitled, status: 'running' })
 await sleep(20)
 fire('agent/status', { agent: untitled, status: 'idle' })
 
-// Error and approval use the same label path.
+// Error uses the same label path.
 fire('agent/error', { agent: titled, error: new Error('boom') })
 
-let delegated = 0
-const next = () => {
-  delegated += 1
+// The agent asks and waits: the turn stays running, so this seam is the only
+// signal the user gets.
+let questionDelegated = 0
+const questionNext = () => {
+  questionDelegated += 1
 }
-fire('approval/request', { agent: titled }, next)
-fire('approval/request', { agent: titled }, next)
+fire(
+  'user-questions/request',
+  {
+    agent: titled,
+    questions: [
+      { id: 'q1', question: '¿Qué nombre le pongo al bot?' },
+      { id: 'q2', question: '¿Lo publico?' },
+    ],
+  },
+  questionNext,
+)
+
+// Approval on a different session: same throttle map, different key.
+let approvalDelegated = 0
+const approvalNext = () => {
+  approvalDelegated += 1
+}
+fire('approval/request', { agent: untitled }, approvalNext)
+fire('approval/request', { agent: untitled }, approvalNext)
 
 await sleep(600)
 
 const log = await readFile(logPath, 'utf8')
+
+// The example has to be valid JSON: it is copied verbatim to the real config,
+// and a comment would make JSON.parse fail, silently disabling every channel.
+try {
+  const example = JSON.parse(await readFile(new URL('../turn-notify.example.json', import.meta.url), 'utf8'))
+  for (const key of ['desktop', 'minTurnDurationMs', 'notifyOnError', 'notifyOnApproval', 'notifyOnQuestion', 'telegram']) {
+    if (!(key in example)) fail(`turn-notify.example.json lacks "${key}"`)
+  }
+} catch (error) {
+  fail(`turn-notify.example.json is not valid JSON: ${error.message}`)
+}
 
 if (log.includes('Sesión abcdef') || log.includes('Sesión 123456')) {
   fail('the short session id leaked into a notification body')
 }
 if (!log.includes('Arreglar el carrito de compras')) fail('announced title missing from the body')
 if (!log.includes('facturacion')) fail('folder fallback missing from the body')
-if (delegated !== 2) fail(`approval must always delegate, got ${delegated}`)
+if (!log.includes('¿Qué nombre le pongo al bot?')) fail('question text missing from the body')
+if (!log.includes('(+1 más)')) fail('second question not counted')
+if (questionDelegated !== 1) fail(`questions must always delegate, got ${questionDelegated}`)
+if (approvalDelegated !== 2) fail(`approval must always delegate, got ${approvalDelegated}`)
 if (warnings.length > 0) fail(`unexpected warnings: ${warnings.join(' | ')}`)
 
-if (!failed) console.log('ok: listeners wired, title and folder labels resolved, approval delegates')
+if (!failed) console.log('ok: turn, error, question and approval paths wired; labels resolved')
 process.exitCode = failed ? 1 : 0

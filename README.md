@@ -148,11 +148,12 @@ Archivo: `$DSH_HOME/turn-notify.json`. Se relee en **cada evento**: cambiar el t
 | `minTurnDurationMs` | `5000` | Ignora turnos más cortos (evita spam en respuestas rápidas). Poné `0` para que avise siempre, incluso en respuestas de dos segundos |
 | `notifyOnError` | `true` | Avisa cuando el turno falla |
 | `notifyOnApproval` | `true` | Avisa cuando una herramienta espera aprobación |
+| `notifyOnQuestion` | `true` | Avisa cuando el agente te hace una pregunta y queda esperando |
 | `telegram.enabled` | `true` | Apaga solo Telegram |
 | `telegram.botToken` | — | Token de @BotFather |
 | `telegram.chatId` | — | Lo completa `telegram-setup.mjs` |
 
-Ejemplo completo en [`turn-notify.example.json`](turn-notify.example.json).
+Ejemplo completo en [`turn-notify.example.json`](turn-notify.example.json). Es JSON puro: no le agregues comentarios, porque `JSON.parse` falla y el plugin se queda sin canales en silencio.
 
 ### Apagar el canal de escritorio
 
@@ -167,6 +168,9 @@ Ejemplo completo en [`turn-notify.example.json`](turn-notify.example.json).
 | Turno terminado | `DSH terminó` | `<conversación> · <duración>` |
 | Error | `DSH error` | `<conversación> · <mensaje>` |
 | Aprobación pendiente | `DSH necesita tu aprobación` | `<conversación>` |
+| Pregunta pendiente | `DSH espera tu respuesta` | `<conversación> · <pregunta> (+N más)` |
+
+El caso de la pregunta es el que más se nota cuando falta: mientras el agente espera tu respuesta el turno **no termina**, sigue en `running`, así que no hay transición a `idle` que avisar. Por eso el plugin escucha la costura `user-questions/request` en lugar de depender del estado del agente.
 
 `<conversación>` se resuelve en este orden, y el primero que exista gana:
 
@@ -201,7 +205,7 @@ Si el toast no aparece pero `turn-notify-desktop.log` dice `toast shown`, el pro
 
 ## Notas de diseño (por qué el código hace cosas raras)
 
-Cuatro comportamientos de DSH y Windows que no son obvios y que el código evita a propósito:
+Cinco comportamientos de DSH y Windows que no son obvios y que el código evita a propósito:
 
 1. **Las filas insertadas por un patch de bundle no se montan.** En `0.2.1-rc.5` aparecen en `dsh --dump-config` y aun así el módulo nunca se importa. Por eso la instalación es una fila `insert` en la capa de usuario del perfil, con URL `file://`.
 
@@ -210,6 +214,8 @@ Cuatro comportamientos de DSH y Windows que no son obvios y que el código evita
 3. **Un toast con AUMID no registrado se acepta pero no se dibuja.** Windows lo guarda en el historial y no muestra el banner, que se ve igual que "no pasó nada". El toast usa el AUMID de la app (`com.deepseek.dsh`) y cae al de Windows PowerShell si no existe.
 
 4. **El título de la conversación no está en `session.header`.** Llega como evento `session/title` (`{ title, messageSeqs, source }`), y `header.title` suele estar vacío. El plugin escucha ese evento y guarda el último título por sesión; si todavía no llegó ninguno, usa el nombre de la carpeta del proyecto (`header.cwd`) y solo como último recurso el id corto.
+
+5. **Una pregunta pendiente no produce `idle`.** Mientras el agente espera tu respuesta el turno sigue `running`, así que el aviso de fin de turno nunca puede dispararse. Hay que escuchar `user-questions/request`, que es un waterfall (`{ questions, agent, signal, wait }`) y exige delegar con `next()` o la UI deja de ver la pregunta.
 
 También: los canales son *fire-and-forget*. Un proveedor caído nunca rechaza el turno ni escribe en el resultado del agente.
 
