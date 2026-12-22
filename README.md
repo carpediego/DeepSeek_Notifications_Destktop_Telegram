@@ -54,6 +54,10 @@ Seguí estos pasos, en orden, sin saltearte ninguno:
    IMPORTANTE: va en la capa de usuario del perfil, NO como patch de un bundle.
    En 0.2.1-rc.5 las filas insertadas por un bundle se componen pero no se
    montan, y el plugin queda cargado en el papel y muerto en la práctica.
+   NO uses `dsh plugin add` para este plugin ni lo agregues a
+   `dsh.profile.bundles`: la fila `insert` es el único mecanismo de carga.
+   (Una copia vieja instalada como bundle aparece como incompatible tras
+   actualizar DSH; ver "Diagnóstico".)
 
 5. Pedile al usuario el token del bot de Telegram (formato 123456789:AAH...).
    Si no tiene bot, explicale: en Telegram, hablar con @BotFather, /newbot,
@@ -199,6 +203,22 @@ Logs:
 
 Si el log del plugin no existe después de reiniciar, el problema es el **paso 3**: la fila no se está montando.
 
+### "Este complemento no es compatible con esta versión de DSH" tras actualizar DSH
+
+Esta instalación **no** es un bundle: se carga solo con la fila `insert` del paso 3. Si DSH muestra ese aviso, casi seguro hay además una copia vieja instalada como bundle en el perfil (una entrada `dsh-turn-notify` en `node_modules\` y en `dsh.profile.bundles`). DSH evalúa el manifiesto de esa copia —las versiones viejas declaraban `peerDependencies` con un rango que termina en `<0.3.0-0`— y la marca incompatible, aunque el plugin real siga funcionando.
+
+Comprobarlo y quitarla sin tocar el plugin real:
+
+```powershell
+# debe decir "No existe"
+Test-Path "$env:USERPROFILE\.dsh\profiles\desktop\node_modules\dsh-turn-notify"
+
+# si existe, se quita la copia del perfil (no borra plugins\dsh-turn-notify)
+dsh plugin --profile desktop remove dsh-turn-notify
+```
+
+`dsh plugin remove` también la saca de `dsh.profile.bundles`. No agregues `dsh-turn-notify` ni a `dependencies` ni a `bundles`; la fila `insert` del patch es el único mecanismo de carga. Reiniciá DSH después.
+
 Si el toast no aparece pero `turn-notify-desktop.log` dice `toast shown`, el problema es de Windows, no del plugin: revisá *Configuración → Sistema → Notificaciones* y que *No molestar* esté apagado.
 
 ---
@@ -223,7 +243,9 @@ También: los canales son *fire-and-forget*. Un proveedor caído nunca rechaza e
 
 ## Compatibilidad
 
-- **DSH 0.2.x**: es el target. Probado en `0.2.1-rc.5` y `0.2.2-rc.1`. Los plugins públicos de notificación declaran `0.1.7`, y DSH rechaza instalarlos en 0.2.x — de ahí que este exista.
+- **DSH 0.2.x y 0.3.x**: Probado en `0.2.1-rc.5`, `0.2.2-rc.1` y `0.3.0-rc.4`. Los plugins públicos de notificación declaran `0.1.7`, y DSH rechaza instalarlos en 0.2.x — de ahí que este exista.
+- El manifiesto **no declara** `engines.dsh` ni `peerDependencies` de DSH, a propósito: DSH entonces lo carga en cualquier versión en lugar de rechazarlo por un rango viejo. Las costuras que usa (`agent/status`, `agent/error`, `approval/request`, `user-questions/request`, `session/event`) siguen presentes en 0.3.0-rc.4.
+- Si ves el aviso de incompatibilidad tras actualizar, es una **copia bundle vieja** en el perfil, no este paquete: ver la sección de diagnóstico.
 - **DSH 0.1.x**: no probado. Los eventos (`agent/status`, `agent/error`, `approval/request`) existen desde antes, pero el mecanismo de carga cambió.
 - Si upstream arregla el montaje de bundles, el paso 3 se puede simplificar; el resto sigue igual.
 
